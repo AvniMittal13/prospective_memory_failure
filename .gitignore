@@ -1,0 +1,57 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Data caches (huge, regenerable from HuggingFace)
+data/cache/
+
+# Keep results/findings under outputs/ (do NOT ignore them)
+# outputs/responses/   <- intentionally tracked
+# outputs/evaluations/ <- intentionally tracked
+# outputs/analysis/    <- intentionally tracked
+# outputs/stimuli/     <- intentionally tracked
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+paper/tectonic.exe
+paper/**/tectonic.exe
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# NLTK data
+nltk_data/
+
+# pytest
+.pytest_cache/

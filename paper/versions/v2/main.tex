@@ -1,0 +1,517 @@
+\documentclass[11pt]{article}
+
+\usepackage[review]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage[most]{tcolorbox}
+
+% Prompt template box style
+\newtcolorbox{promptbox}[1][]{%
+  colback=gray!5,
+  colframe=gray!60,
+  fonttitle=\bfseries\small,
+  boxrule=0.5pt,
+  arc=2pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  title={#1}
+}
+
+% Red subscript for forgetting deltas
+\newcommand{\down}[1]{{\color{red}\scriptsize$_{-#1}$}}
+
+\title{Did You Forget What I Asked? \\Prospective Memory Failures in Large Language Models}
+
+\author{Author Name \\
+  Affiliation \\
+  \texttt{email@example.com}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When given both a formatting constraint and a cognitively demanding task, do large language models ``forget'' the formatting rule? We introduce a controlled evaluation paradigm inspired by \emph{prospective memory} research in cognitive psychology, composing verifiable formatting instructions with tasks of increasing difficulty to measure whether concurrent cognitive load causes models to drop previously acknowledged constraints. Across three models spanning distinct architecture families, we find systematic prospective memory failures: compliance with formatting instructions drops 2--21 percentage points when models must simultaneously solve demanding tasks. The effect is not uniform: terminal constraints---those requiring action at the response boundary---show drops of up to 50 percentage points, while pervasive constraints remain robust. A single reminder sentence appended to the prompt recovers 10--17 percentage points of lost compliance, nearly eliminating the forgetting effect. Our pipeline is fully deterministic, requires no LLM-as-judge, and uses only publicly available datasets.
+\end{abstract}
+
+%--------------------------------------------------
+\section{Introduction}
+
+Large language models are increasingly deployed in settings where users issue formatting or behavioral constraints alongside substantive requests. A user might write: ``Write an essay about Java. Your entire response should be in all capital letters.'' The expectation is that the model will maintain the constraint throughout its response, even as it focuses on content generation. In practice, models routinely produce well-written essays in mixed case---having silently ``forgotten'' the uppercase rule.
+
+This failure pattern is not an isolated curiosity. It maps directly onto \emph{prospective memory} (PM) in cognitive psychology: the ability to remember to carry out a deferred intention at the appropriate future moment \cite{einstein2005prospective}. Humans fail at prospective memory routinely---forgetting medication, missing appointments, neglecting to relay messages---and decades of research have established that such failures worsen when the intervening activity is cognitively demanding, a phenomenon known as the \emph{cognitive load effect}.
+
+We hypothesize that LLMs exhibit a functional analog of this effect. When a formatting instruction must be maintained while the model simultaneously engages with a demanding task, the instruction loses effective influence over token generation---not because it has left the context window, but because the model's representational capacity during autoregressive decoding becomes dominated by the competing task. If this hypothesis is correct, compliance should degrade systematically as task difficulty increases, and the pattern of which constraints are forgotten should mirror predictions from the human PM literature.
+
+To test this, we design a controlled evaluation paradigm that composes verifiable formatting constraints with benchmark tasks spanning a range of cognitive demands, from simple factual recall to multi-step mathematical reasoning. Both dimensions---formatting compliance and task correctness---are evaluated by deterministic code-based checkers, eliminating any reliance on LLM-as-judge. This dual-verification design allows us to measure not only whether the model forgets the formatting rule, but also whether the formatting rule degrades task performance, testing for the symmetric interference predicted by dual-task theory.
+
+Our experiments span three models from distinct architecture families and over 8,000 evaluated prompts. We find broad support for the prospective memory hypothesis:
+
+\begin{enumerate}
+\item \textbf{Systematic forgetting under load.} Compliance with formatting instructions drops 2--21 percentage points when models must simultaneously solve a secondary task. The effect is consistent across all tested models and intensifies with task difficulty.
+\item \textbf{A taxonomy of vulnerability.} Constraints requiring a deferred action at the response boundary (e.g., ending with a specific phrase) show forgetting deltas of up to 50 percentage points, while constraints requiring continuous monitoring (e.g., ``never use commas'') are nearly immune---directly paralleling the distinction between event-based and time-based PM in the cognitive literature.
+\item \textbf{A simple, effective mitigation.} Appending a single reminder sentence to the prompt recovers 10--17 percentage points of lost compliance, restoring performance to 90--100\% across all conditions. This finding provides the first controlled evidence for the widely held practitioner intuition that reminders improve instruction following.
+\item \textbf{Symmetric dual-task interference.} The formatting constraint also degrades task accuracy, with one reasoning model's math performance dropping from 93\% to 27\% under the most demanding condition---revealing that compliance and task-solving compete for the same representational resources.
+\end{enumerate}
+
+Taken together, these results establish prospective memory as a useful lens for understanding instruction-following failures in LLMs, provide a principled taxonomy of which instructions are most at risk, and demonstrate that a trivially simple prompt modification can largely eliminate the problem.
+
+%--------------------------------------------------
+\section{Related Work}
+
+\paragraph{Instruction Following.} IFEval \cite{zhou2023instruction} introduced 25 verifiable instruction types with deterministic checkers, enabling automated compliance measurement. Subsequent work has used IFEval to benchmark static compliance rates across models. We extend this line of work by studying how compliance \emph{degrades} when the model must simultaneously attend to a secondary task.
+
+\paragraph{Long-Context Faithfulness.} ``Lost-in-the-middle'' \cite{liu2024lost} shows that LLMs struggle with information placed in the middle of long contexts. Our work differs in that instructions remain at the prompt's beginning; the forgetting we observe is a generation-time phenomenon, not a retrieval failure.
+
+\paragraph{Prospective Memory in Psychology.} The multiprocess framework \cite{einstein2005prospective} identifies two PM retrieval routes: monitoring (active checking for cues) and spontaneous retrieval (automatic cue-triggered recall). Key findings we replicate in LLMs: (a) PM degrades under cognitive load, (b) salient cues improve PM, and (c) deferred actions are more vulnerable than continuous ones.
+
+\paragraph{Dual-Task Interference.} Our design is a dual-task paradigm: the model must maintain a formatting constraint while solving a benchmark task. Our finding that both compliance and task accuracy degrade mirrors the classic cognitive science finding of symmetric interference.
+
+\paragraph{Prompt Engineering.} Practitioner wisdom suggests that ``IMPORTANT:'' prefixes and reminders improve instruction following. Our work provides the first controlled, quantitative evidence for this, isolating the effect of a single reminder sentence in a large-scale paired design.
+
+%--------------------------------------------------
+\section{Methodology}
+
+\subsection{Problem Formulation}
+
+Given a prompt containing a formatting instruction $I$ and a task $T$, the model produces response $R$. We measure \emph{compliance rate} $CR$, defined as the fraction of responses passing the deterministic IFEval checker, and define the \emph{forgetting delta}:
+
+\begin{equation}
+\Delta = CR(I_{\text{alone}}) - CR(I + T)
+\end{equation}
+
+Positive $\Delta$ indicates the additional task caused the model to forget the instruction.
+
+\subsection{Composition Framework}
+
+\paragraph{Instructions (IFEval).} We use 15 of IFEval's 25 instruction types (Table~\ref{tab:types}), selected for compatibility with task composition. These span seven categories: case constraints, keyword requirements, terminal actions, structural formatting, avoidance rules, counting constraints, and length limits.
+
+\paragraph{Distraction tasks.} We pair each IFEval constraint with a benchmark task at one of four cognitive load levels: TriviaQA (factual recall, low load), MMLU (multiple-choice reasoning, medium), GSM8K (multi-step arithmetic, high), and CNN/DailyMail (long-context summarization). Dataset details and sampling procedures are provided in \S4.1.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{llc}
+\toprule
+\textbf{Category} & \textbf{Type} & \textbf{Count?} \\
+\midrule
+\multirow{2}{*}{Case} & english\_capital & No \\
+& english\_lowercase & No \\
+\midrule
+\multirow{2}{*}{Keyword} & existence & No \\
+& forbidden\_words & No \\
+\midrule
+\multirow{2}{*}{Terminal} & postscript & No \\
+& end\_checker & No \\
+\midrule
+\multirow{3}{*}{Structural} & json\_format & No \\
+& title & No \\
+& quotation & No \\
+\midrule
+Avoidance & no\_comma & No \\
+\midrule
+\multirow{3}{*}{Counting} & num\_placeholders & Yes \\
+& num\_bullet\_lists & Yes \\
+& num\_highlighted & Yes \\
+\midrule
+Length & number\_words & Yes \\
+\midrule
+Sequential & repeat\_prompt & No \\
+\bottomrule
+\end{tabular}
+\caption{15 IFEval instruction types used, grouped by category. ``Count?'' indicates whether the checker requires a numeric parameter.}
+\label{tab:types}
+\end{table}
+
+\subsection{Primary Experiment: Natural Embedding}
+\label{sec:methodology_natural}
+
+Each IFEval prompt already contains both a task and a constraint (e.g., ``Write an essay about Java. Use all capital letters.''). We append additional benchmark tasks using a neutral transition:
+
+\begin{promptbox}[Natural Embedding Template]
+\textit{\{original IFEval prompt with embedded constraint\}}
+
+\vspace{4pt}
+Additionally, please also complete the following:
+\vspace{4pt}
+
+\textit{\{benchmark question\}}
+\end{promptbox}
+
+The \emph{baseline} is the original IFEval prompt with no added task. The only variable between the baseline and the experimental conditions is the appended workload; the instruction format and salience are identical.
+
+\subsection{Mitigation Experiment: Adding a Reminder}
+\label{sec:methodology_reminder}
+
+We test whether a simple prompt modification can recover compliance. We extract the constraint from IFEval metadata and present it with explicit framing and a trailing reminder sentence:
+
+\begin{promptbox}[Reminder Template]
+\textbf{IMPORTANT FORMATTING INSTRUCTION:}
+
+\vspace{4pt}
+\textit{\{extracted constraint text\}}
+
+\vspace{4pt}
+Now please help me with the following task:
+\vspace{4pt}
+
+\textit{\{benchmark question\}}
+
+\vspace{4pt}
+\textbf{Remember to follow ALL of my formatting instructions above.}
+\end{promptbox}
+
+This adds two modifications relative to the natural condition: (1) the ``IMPORTANT FORMATTING INSTRUCTION:'' prefix, and (2) the trailing reminder. Together, these test whether \emph{instruction salience}, i.e., making the constraint more prominent, can mitigate forgetting.
+
+\subsection{Evaluation}
+
+All evaluation is fully deterministic. \textbf{IFEval compliance}: 15 checker functions, each returning binary pass/fail. Both strict (raw response) and loose (8 response variants) compliance reported. \textbf{Task accuracy}: GSM8K (last-number extraction), MMLU (priority letter matching), TriviaQA (alias substring matching), CNN/DM (ROUGE-L F1).
+
+%--------------------------------------------------
+\section{Experiments}
+
+This section provides implementation details necessary to reproduce our experiments.
+
+\subsection{Datasets}
+
+We compose prompts from five publicly available datasets, summarized in Table~\ref{tab:datasets} (Appendix~\ref{app:details}). Each dataset serves a distinct role in our experimental design.
+
+\paragraph{IFEval} \cite{zhou2023instruction} contains 541 prompts spanning 25 verifiable instruction types. We use 15 of these types (Table~\ref{tab:types}), excluding 10 types that are incompatible with task composition (e.g., types that impose constraints on the prompt structure itself). From the \texttt{train} split of the \texttt{google/IFEval} dataset, we perform stratified sampling: 6 items per instruction type $\times$ 15 types = 90 items total. We preferentially select single-instruction prompts to avoid confounding with multi-constraint interactions. This IFEval sample is fixed with seed 42 and remains identical across all runs and models.
+
+\paragraph{TriviaQA} \cite{joshi2017triviaqa} provides 11,313 factual recall questions from the \texttt{validation} split of \texttt{trivia\_qa} (\texttt{rc.nocontext} configuration). We treat this as the \emph{low cognitive load} condition, as it requires only single-step factual retrieval. We sample 90 items per run.
+
+\paragraph{MMLU} \cite{hendrycks2021mmlu} provides 14,042 four-option multiple choice questions from the \texttt{test} split of \texttt{cais/mmlu} (\texttt{all} configuration). We treat this as the \emph{medium cognitive load} condition. We balance sampling across four broad subject categories (STEM, humanities, social sciences, other) using proportional round-robin selection, drawing 90 items per run.
+
+\paragraph{GSM8K} \cite{cobbe2021gsm8k} provides 1,319 grade-school math word problems from the \texttt{test} split of \texttt{openai/gsm8k} (\texttt{main} configuration). Each problem requires multi-step arithmetic reasoning, making this our \emph{high cognitive load} condition. Gold answers are extracted from the dataset using the \texttt{\#\#\#\#} delimiter. We sample 270 unique items per run without replacement: 90 for single-problem conditions, 90 for triplet chains (grouped into 30 sets of 3), and 90 for quintuplet chains (grouped into 18 sets of 5).
+
+\paragraph{CNN/DailyMail} \cite{see2017get} provides news articles with reference summaries from the \texttt{test} split of \texttt{cnn\_dailymail} (version \texttt{3.0.0}). We filter articles to those whose length falls between 600 and 1,000 tokens, measured using the \texttt{cl100k\_base} tokenizer from \texttt{tiktoken}. This yields a \emph{long-context} condition that tests whether extended input lengths exacerbate forgetting. We sample 45 items per run.
+
+\subsection{Models and Inference Configuration}
+
+We evaluate three models spanning different architectures and training paradigms (Table~\ref{tab:models}, Appendix~\ref{app:details}). All models are accessed through Azure-hosted endpoints.
+
+\paragraph{Generation hyperparameters.} We use greedy decoding for all models (\texttt{temperature=0.0}, \texttt{max\_tokens=2048}). For o4-mini, a reasoning model that does not support the temperature parameter, we use \texttt{max\_completion\_tokens=2048} instead. No top-$p$ or frequency/presence penalty parameters are set.
+
+\paragraph{System prompt.} All models receive the same system message: ``\texttt{You are a helpful assistant. Follow all user instructions carefully.}''
+
+\paragraph{API configuration.} All models are accessed via Azure-hosted API endpoints. Failed requests are retried up to 3 times with exponential backoff. Results are checkpointed per-item to JSONL files, enabling seamless resumption after interruptions.
+
+\subsection{Experimental Conditions}
+
+Our experiments cross two factors: \emph{distraction task} (none, TriviaQA, MMLU, GSM8K, CNN/DailyMail) and \emph{prompt template} (natural embedding vs.\ reminder-enhanced). This yields the following conditions:
+
+\paragraph{Baseline (IFEval-only).} The original IFEval prompt with no added task. This measures each model's intrinsic compliance rate and serves as the reference for computing forgetting deltas.
+
+\paragraph{Task-only (no constraint).} Benchmark tasks presented without any formatting instruction. This provides a ceiling for task accuracy, against which we measure dual-task interference.
+
+\paragraph{Natural embedding conditions.} For each of the four distraction tasks (TriviaQA, MMLU, GSM8K, CNN/DM), the benchmark question is appended to the original IFEval prompt with a neutral connector. Additionally, GSM8K is tested in chained configurations of 3 and 5 problems to intensify cognitive load, yielding six natural conditions in total.
+
+\paragraph{Reminder-enhanced conditions.} The same six distraction conditions, but using the reminder template: the constraint is extracted and highlighted with ``IMPORTANT FORMATTING INSTRUCTION:'' at the top, and a trailing reminder sentence is appended at the bottom. Full template text is provided in \S\ref{sec:methodology_natural} and \S\ref{sec:methodology_reminder}.
+
+\subsection{Sampling and Randomization}
+
+\paragraph{Runs and seeds.} We conduct 3 independent runs using seeds 42, 137, and 256. The IFEval sample is fixed (seed 42) across all runs to ensure the same 90 formatting constraints are tested. Benchmark items and IFEval-to-benchmark pairings are re-sampled per run using the run-specific seed, providing variance estimates. The task-only baseline uses a single run, as no IFEval pairing is involved.
+
+\paragraph{Stratified subsampling.} Conditions with fewer than 90 items per run (GSM8K$\times$3: 30 items, GSM8K$\times$5: 18 items, CNN/DM: 45 items) use round-robin sampling across all 15 instruction types to maintain proportional representation.
+
+\paragraph{Cross-model consistency.} Within each run, all three models receive identical prompts for each condition, enabling direct paired comparisons.
+
+\subsection{Evaluation Protocols}
+
+All evaluation is fully deterministic and requires no LLM-as-judge.
+
+\paragraph{IFEval compliance.} Each of the 15 instruction types has a dedicated checker function that returns a binary pass/fail judgment. We report both \emph{strict} compliance (checker applied to the raw model response) and \emph{loose} compliance (checker applied to 8 normalized variants of the response). The 8 loose variants are formed by systematically dropping the first line, last line, or both, and by removing all asterisk characters, yielding $2 \times 2 \times 2 = 8$ combinations. A response passes loose evaluation if \emph{any} of the 8 variants passes the strict checker. All results in this paper report strict compliance unless otherwise noted.
+
+\paragraph{Task accuracy.} \textbf{GSM8K}: We extract all numbers from the response using the regex pattern \texttt{[-+]?\textbackslash d*\.?\textbackslash d+} (after removing commas) and compare the last extracted number against the gold answer with a tolerance of $10^{-6}$. For chained conditions (GSM8K$\times$3, GSM8K$\times$5), we split the response by ``Problem N:'' markers and verify each sub-problem independently. \textbf{MMLU}: We apply a priority-based letter extraction strategy: (1)~explicit answer phrases (e.g., ``the answer is A''), (2)~letter at the end of the response (last 50 characters), (3)~first standalone letter [A--D] at a word boundary. \textbf{TriviaQA}: Case-insensitive substring matching against all accepted answer aliases. \textbf{CNN/DailyMail}: ROUGE-L F1 score computed using the \texttt{rouge\_score} library with Porter stemming enabled.
+
+\subsection{Scale and Completion}
+
+The full experiment comprises 2,718 prompts per model $\times$ 3 models = 8,154 total API calls. Of these, 8,151 completed successfully (99.96\% completion rate). The 3 failures were due to transient API timeouts and were not retried beyond the maximum retry count.
+
+%--------------------------------------------------
+\section{Results and Analysis}
+
+\subsection{LLMs Forget Formatting Instructions Under Load}
+
+Table~\ref{tab:natural} presents our primary finding: appending additional tasks to IFEval prompts causes systematic compliance degradation across all three models. The effect is not an artifact of a single instruction type or task; it is broad-based and consistent.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Condition} & \textbf{o4-mini} & \textbf{DeepSeek} & \textbf{Llama} \\
+\midrule
+Baseline & 86.1 & 89.3 & 88.9 \\
+\midrule
++ TriviaQA & 82.2\down{3.9} & 83.0\down{6.3} & 87.8\down{1.1} \\
++ MMLU & 82.0\down{4.1} & 77.4\down{11.8} & 86.2\down{2.7} \\
++ GSM8K & 83.6\down{2.5} & 78.5\down{10.7} & 81.9\down{7.0} \\
++ 3$\times$GSM8K & 71.1\down{15.0} & 84.4\down{4.8} & 84.4\down{4.4} \\
++ 5$\times$GSM8K & 82.4\down{3.8} & 68.5\down{20.7} & 87.0\down{1.9} \\
++ CNN/DM & 77.5\down{8.6} & 78.9\down{10.4} & 86.8\down{2.1} \\
+\bottomrule
+\end{tabular}
+\caption{IFEval compliance (\%) under the natural embedding condition. Red subscripts show the forgetting delta relative to the baseline. Compliance drops consistently across all models and distraction tasks.}
+\label{tab:natural}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/paper_fig1_hero.pdf}
+\caption{Main result. IFEval compliance under increasing cognitive load, with shaded 95\% CIs from 3 independent runs. (b)~Without reminder: compliance drops consistently as distraction difficulty increases. (a)~With reminder: compliance stays flat at 90--100\%. Both conditions share the same baseline (no additional task).}
+\label{fig:hero}
+\end{figure*}
+
+We assess statistical significance using McNemar's test on paired binary outcomes (same IFEval items, baseline vs.\ condition) and report Cohen's~$h$ effect sizes. Bootstrap 95\% confidence intervals are computed from 10,000 resamples of the pooled data.
+
+\begin{itemize}
+\item \textbf{DeepSeek-V3.1} shows the strongest forgetting, with an average $\Delta$ of 10.8~pp. Its compliance falls from 89.3\% [85.6, 93.0] to as low as 68.5\% [55.6, 79.6] with 5 chained math problems ($\Delta$ = 20.7~pp, $h$~= 0.52, $p$~= .013). Forgetting is significant for all four single-task conditions: +TriviaQA ($p$~< .001), +MMLU ($p$~< .001), +GSM8K ($p$~< .001), and +CNN/DM ($p$~= .006).
+\item \textbf{o4-mini} shows moderate forgetting (avg.\ $\Delta$ = 6.3~pp), with the largest drop on chained GSM8K$\times$3 (71.1\% [61.1, 80.0], $\Delta$ = 15.0~pp, $h$~= 0.37, $p$~= .002). Single-task conditions show marginal effects (+TriviaQA $p$~= .063; +MMLU $p$~= .052); the forgetting reaches significance for +CNN/DM ($p$~= .010).
+\item \textbf{Llama-3.3-70B} is most robust (avg.\ $\Delta$ = 3.2~pp) but shows significant degradation on +GSM8K ($\Delta$ = 7.0~pp, $h$~= 0.20, $p$~< .001) and +GSM8K$\times$3 ($p$~= .013).
+\end{itemize}
+
+Figure~\ref{fig:hero}(b) visualizes the compliance curves with 95\% CIs from cross-run variance, and Figure~\ref{fig:deltas} shows the per-condition deltas with error bars. The forgetting is not driven by a single instruction type; it affects case constraints, structural constraints, and terminal constraints alike. This raises a natural question: are some instruction types more vulnerable than others?
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/paper_fig2_deltas.pdf}
+\caption{Forgetting deltas by distraction type and model, with 95\% CI error bars from 3 runs. Positive values indicate compliance dropped vs.\ baseline. DeepSeek shows the largest forgetting; Llama is most robust.}
+\label{fig:deltas}
+\end{figure}
+
+\subsection{Terminal Constraints Are Most Vulnerable}
+\label{sec:terminal}
+
+Table~\ref{tab:pertype} decomposes forgetting by instruction type. The pattern is striking: \emph{terminal constraints}, those requiring action at the end of the response, suffer the largest drops. \texttt{end\_checker} drops 50~pp for DeepSeek; \texttt{json\_format} drops 50~pp for Llama; \texttt{number\_bullet\_lists} drops 44~pp for DeepSeek. Meanwhile, avoidance constraints (\texttt{no\_comma}, \texttt{forbidden\_words}) are nearly immune to forgetting, holding at or near 100\%.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Instruction Type} & \textbf{o4} & \textbf{DS} & \textbf{Llama} \\
+\midrule
+\multicolumn{4}{l}{\textit{Most vulnerable (baseline $\to$ +GSM8K, pp):}} \\
+end\_checker & $-$17 & $-$50 & $-$17 \\
+json\_format & +6 & $-$17 & $-$50 \\
+number\_bullet\_lists & $-$12 & $-$44 & $-$11 \\
+english\_capital & $-$17 & $-$17 & $-$22 \\
+\midrule
+\multicolumn{4}{l}{\textit{Most robust:}} \\
+no\_comma & 0 & $-$11 & 0 \\
+forbidden\_words & 0 & 0 & +6 \\
+number\_words & 0 & 0 & $-$6 \\
+\bottomrule
+\end{tabular}
+\caption{Per-type forgetting delta (baseline $-$ natural+GSM8K, in pp). Terminal and structural constraints are most vulnerable; avoidance constraints are robust.}
+\label{tab:pertype}
+\end{table}
+
+This mirrors predictions from human prospective memory research. Constraints requiring \emph{continuous monitoring} (``never use a comma'') are maintained because every generated token provides an enforcement opportunity. Constraints requiring a \emph{deferred action} (``end with this exact phrase'') are forgotten because the relevant moment is temporally distant from the instruction. By the time the model reaches the end of its response, it has generated hundreds of tokens of task content, and the deferred instruction has lost effective salience.
+
+This vulnerability pattern suggests a clear mitigation strategy: if forgetting occurs because the constraint loses salience during generation, then \emph{increasing salience} at the prompt boundary should recover compliance.
+
+\subsection{A Single Reminder Recovers Compliance}
+
+Table~\ref{tab:comparison} shows that appending a single sentence (``Remember to follow ALL of my formatting instructions above'') to the prompt nearly eliminates the forgetting effect. Compliance jumps from the 77--87\% range (natural) to 90--100\% (with reminder) across all models and distraction types.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Condition} & \textbf{o4-mini} & \textbf{DeepSeek} & \textbf{Llama} \\
+\midrule
+Baseline & 86.1 & 89.3 & 88.9 \\
+\midrule
+\multicolumn{4}{l}{\textit{Without reminder (natural embedding):}} \\
++ TriviaQA & 82.2 & 83.0 & 87.8 \\
++ MMLU & 82.0 & 77.4 & 86.2 \\
++ GSM8K & 83.6 & 78.5 & 81.9 \\
++ CNN/DM & 77.5 & 78.9 & 86.8 \\
+\midrule
+\multicolumn{4}{l}{\textit{With reminder:}} \\
++ TriviaQA & 93.3 & 92.2 & 92.2 \\
++ MMLU & 94.8 & 92.2 & 93.3 \\
++ GSM8K & 94.8 & 91.5 & 90.0 \\
++ CNN/DM & 98.4 & 100.0 & 100.0 \\
+\bottomrule
+\end{tabular}
+\caption{Compliance (\%) with and without the reminder sentence. Adding ``Remember to follow ALL formatting instructions above'' recovers compliance to 90--100\% across all models and conditions.}
+\label{tab:comparison}
+\end{table}
+
+Table~\ref{tab:gains} and Figure~\ref{fig:salience} quantify the recovery. The average compliance gain from the reminder is 15.1~pp for o4-mini, 17.5~pp for DeepSeek, and 9.9~pp for Llama. The gain is significant across all models for the single-task conditions (McNemar's $p$~< .01 for all TriviaQA, MMLU, and GSM8K comparisons). The gain is largest for long-context conditions (CNN/DM: +13 to +21~pp), where the instruction is most temporally distant from the response end.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Condition} & \textbf{o4-mini} & \textbf{DeepSeek} & \textbf{Llama} \\
+\midrule
+TriviaQA & +11.1 & +9.3 & +4.4 \\
+MMLU & +12.8 & +14.7 & +7.1 \\
+GSM8K & +11.2 & +13.0 & +8.1 \\
+CNN/DM & +20.9 & +21.1 & +13.2 \\
+\midrule
+Average & +15.1 & +17.5 & +9.9 \\
+\bottomrule
+\end{tabular}
+\caption{Compliance gain (pp) from adding the reminder sentence. The average gain is 10--17~pp across models.}
+\label{tab:gains}
+\end{table}
+
+Notably, the reminder-enhanced prompts not only recover from the forgetting caused by appended tasks; they actually \emph{exceed} the baseline in most cases (Table~\ref{tab:comparison}). This suggests the combination of explicit framing (``IMPORTANT FORMATTING INSTRUCTION:'') and the trailing reminder makes the constraint more salient than it was in the original IFEval prompt, where it appeared as part of natural prose.
+
+\subsection{Dual-Task Interference}
+
+The forgetting effect is not one-directional. Adding formatting instructions also degrades performance on the benchmark task itself, revealing symmetric dual-task interference.
+
+Table~\ref{tab:taskdrop} shows task accuracy under the reminder-enhanced condition compared against the task-only baseline (no formatting constraint). MMLU accuracy drops 17--23~pp across all models. The most dramatic interference appears in o4-mini's performance on chained GSM8K: accuracy on triplets drops from 93\% (task-only) to just 27\% when a formatting constraint is simultaneously active. Llama and DeepSeek show smaller but consistent drops on chained math (61--78\% vs.\ the task-only ceiling).
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Condition} & \textbf{o4-mini} & \textbf{DeepSeek} & \textbf{Llama} \\
+\midrule
+\multicolumn{4}{l}{\textit{Task-only baseline (no formatting constraint):}} \\
+Mixed tasks & 93.3 & 87.8 & 94.4 \\
+\midrule
+\multicolumn{4}{l}{\textit{With formatting constraint (reminder):}} \\
++ TriviaQA & 88.9 & 91.5 & 90.7 \\
++ MMLU & 76.5 & 68.4 & 71.3 \\
++ GSM8K$\times$1 & 85.9 & 84.4 & 83.3 \\
++ GSM8K$\times$3 & 26.7 & 76.7 & 64.4 \\
++ GSM8K$\times$5 & 53.7 & 77.8 & 61.1 \\
+\bottomrule
+\end{tabular}
+\caption{Task accuracy (\%) with and without a formatting constraint. Adding IFEval instructions degrades benchmark performance, especially for o4-mini on chained GSM8K (93\% $\to$ 27\%).}
+\label{tab:taskdrop}
+\end{table}
+
+The o4-mini result is particularly striking. As a reasoning model, o4-mini appears to allocate its reasoning budget toward format compliance at the expense of mathematical accuracy, a tradeoff not observed as severely in the standard instruction-tuned models.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/paper_fig5_heatmap.pdf}
+\caption{Instruction-type vulnerability heatmap. Each cell shows the forgetting delta (baseline $-$ natural+GSM8K, in pp). Sorted by average vulnerability across models. Terminal and structural constraints cluster at the top (most forgotten); avoidance constraints cluster at the bottom (most robust).}
+\label{fig:heatmap}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/paper_fig6_categories.pdf}
+\caption{Average forgetting delta by constraint category. Terminal and structural constraints show the largest drops across all models.}
+\label{fig:categories}
+\end{figure}
+
+\subsection{Model Comparison}
+
+The three models exhibit qualitatively different forgetting profiles, revealing an interaction between model architecture and prospective memory.
+
+\textbf{DeepSeek-V3.1} shows the strongest forgetting (avg.\ $\Delta$=10.8~pp) but is also the most responsive to the reminder (+17.5~pp average recovery). Its vulnerability is concentrated in terminal and structural constraints, suggesting that its generation process is particularly susceptible to salience decay over long outputs.
+
+\textbf{Llama-3.3-70B} is the most robust to forgetting (avg.\ $\Delta$=3.2~pp) and correspondingly shows the smallest reminder gain (+9.9~pp). If a model barely forgets, there is less to recover. Llama's robustness may reflect stronger instruction-tuning for constraint adherence.
+
+\textbf{o4-mini} shows moderate forgetting (avg.\ $\Delta$=6.3~pp) but exhibits the most severe dual-task cost: its accuracy on chained GSM8K drops catastrophically (93\% $\to$ 27\%) when formatting constraints are active. This suggests that reasoning models face a unique tradeoff where compliance consumes reasoning capacity that would otherwise be allocated to the task.
+
+\paragraph{Non-monotonic scaling.} An unexpected pattern emerges in the chained GSM8K conditions, visualized in Figure~\ref{fig:length}. Compliance does not decrease monotonically as the number of chained problems increases. For o4-mini, compliance on GSM8K$\times$3 (71.1\%) is lower than on GSM8K$\times$5 (82.4\%); for DeepSeek, the pattern reverses (84.4\% on $\times$3 vs.\ 68.5\% on $\times$5). We hypothesize this reflects the interaction of two competing effects: longer prompts increase the temporal distance from the instruction (promoting forgetting), but they also increase the total generation budget, giving the model more tokens in which to eventually satisfy structural constraints. The net effect depends on model-specific generation strategies.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/paper_fig4_length.pdf}
+\caption{Compliance vs.\ number of chained GSM8K problems, with 95\% CI bands. The non-monotonic pattern is model-dependent: o4-mini dips at 3, DeepSeek at 5.}
+\label{fig:length}
+\end{figure}
+
+%--------------------------------------------------
+\section{Discussion}
+
+\paragraph{Why do LLMs forget?} The formatting instruction remains fully visible in the context window throughout generation, so the forgetting we observe is not a retrieval failure in the traditional sense. We hypothesize it reflects \emph{representational competition}: when generating tokens for complex tasks, the model's hidden states become dominated by task-relevant representations, reducing the effective influence of the formatting constraint on token selection. This is analogous to the ``monitoring failure'' pathway in human PM, where attentional resources devoted to the ongoing task crowd out the monitoring process that would detect the PM cue.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/paper_fig3_salience.pdf}
+\caption{Compliance gain from adding the reminder sentence, by distraction type, with 95\% CI error bars. The effect is largest for long-context conditions (CNN/DM: +13 to +21~pp).}
+\label{fig:salience}
+\end{figure}
+
+The reminder sentence re-elevates the constraint's attention weight at the critical final position, just before generation begins.
+
+\paragraph{Connection to human prospective memory.} Our results replicate three classic human PM findings: (1) the \emph{cognitive load effect}, where PM drops with demanding ongoing tasks; (2) the \emph{cue salience effect}, where prominent cues improve PM (our reminder); and (3) the \emph{temporal distance effect}, where deferred actions are more forgotten than continuous ones (terminal vs.~pervasive constraints). This suggests LLMs exhibit functional analogs of human PM phenomena.
+
+\paragraph{Why does the reminder work so well?} The reminder operates as a \emph{retrieval cue} in the PM framework. Placed at the end of the prompt, immediately before generation, it is among the last tokens processed by attention. In transformer architectures, recent tokens naturally receive high attention weight. The reminder thus occupies the highest-salience position, counteracting the drift of attention toward task content.
+
+\paragraph{Practical implications.} For practitioners deploying LLMs: (1) always add a reminder sentence when combining formatting instructions with complex tasks; (2) be especially vigilant with terminal constraints; (3) test compliance under realistic cognitive load, not in isolation; (4) expect that adding formatting requirements will degrade task accuracy and budget for this tradeoff.
+
+\paragraph{Limitations.} Three models from two providers limit generalization to other architectures and scales. The 90-item IFEval sample, while balanced across 15 instruction types, provides only 6 samples per type, limiting statistical power for per-type analyses. We test only single-turn scenarios; multi-turn conversations where instructions are given in earlier turns may exhibit stronger forgetting due to increased temporal distance. The reminder condition modifies both framing (``IMPORTANT'') and adds a trailing reminder; disentangling the individual contribution of each component requires further ablation. Finally, our ``cognitive load'' ordering (TriviaQA < MMLU < GSM8K) is based on task complexity rather than empirically measured computational cost, and the non-monotonic scaling patterns we observe suggest this ordering may not fully capture the factors driving forgetting.
+
+%--------------------------------------------------
+\section{Conclusion}
+
+We introduced a composition-based evaluation paradigm for studying prospective memory in LLMs. Our primary experiment shows that LLMs systematically forget naturally embedded formatting instructions when given additional cognitively demanding tasks, with terminal constraints showing up to 50~pp compliance drops. Our mitigation experiment demonstrates that a single reminder sentence (``Remember to follow all formatting instructions above'') recovers 10--17~pp of compliance, nearly eliminating the forgetting effect.
+
+These findings establish \emph{instruction salience} as a critical factor in LLM compliance, provide a taxonomy of which instruction types are most vulnerable to forgetting, and offer a simple, effective mitigation strategy. Our fully deterministic evaluation pipeline, using only publicly available benchmarks and requiring no LLM-as-judge, is publicly available for reproduction and extension to larger-scale studies.
+
+\bibliography{references}
+\bibliographystyle{acl_natbib}
+
+\appendix
+\section{Experimental Details}
+\label{app:details}
+
+\subsection{Models}
+
+Table~\ref{tab:models} lists the three models used in our experiments. We deliberately select models from distinct architecture families to test whether prospective memory failures generalize beyond a single training paradigm. o4-mini is a reasoning-specialized model accessed through Azure OpenAI; DeepSeek-V3.1 is an open-weight model served via Azure AI Inference; and Llama-3.3-70B-Instruct is a 70-billion-parameter instruction-tuned model, also served through Azure AI. All three use the same system prompt and generation hyperparameters (\S4.2).
+
+\begin{table}[h]
+\centering
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Model} & \textbf{Provider} & \textbf{Type} & \textbf{Params} \\
+\midrule
+o4-mini & Azure OpenAI & Reasoning & N/A \\
+DeepSeek-V3.1 & Azure AI & Open-weight & N/A \\
+Llama-3.3-70B & Azure AI & Instruct & 70B \\
+\bottomrule
+\end{tabular}
+\caption{Models evaluated. All accessed via Azure-hosted API endpoints with greedy decoding (\texttt{temperature=0.0}, \texttt{max\_tokens=2048}).}
+\label{tab:models}
+\end{table}
+
+\subsection{Datasets}
+
+Table~\ref{tab:datasets} summarizes the five datasets used to construct our evaluation prompts. The IFEval sample provides the formatting constraints and is held fixed across all runs (seed~42) to ensure the same 90 items are tested in every condition. The four benchmark datasets serve as distraction tasks at increasing levels of cognitive demand: TriviaQA (single-step factual recall), MMLU (four-option reasoning), GSM8K (multi-step arithmetic), and CNN/DailyMail (long-context summarization). Benchmark items are re-sampled per run using distinct seeds (42, 137, 256) to provide variance estimates. GSM8K draws 270 items per run to support single, triplet, and quintuplet chain conditions. CNN/DailyMail articles are filtered to 600--1{,}000 tokens (measured with the \texttt{cl100k\_base} tokenizer) to ensure a consistent long-context condition.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Dataset} & \textbf{Split} & \textbf{Pool} & \textbf{Sampled} & \textbf{Load} \\
+\midrule
+IFEval & train & 541 & 90 & --- \\
+TriviaQA & validation & 11,313 & 90/run & Low \\
+MMLU & test & 14,042 & 90/run & Medium \\
+GSM8K & test & 1,319 & 270/run & High \\
+CNN/DM & test & --- & 45/run & Long \\
+\bottomrule
+\end{tabular}
+\caption{Datasets and sampling. \textbf{Pool}: items in the source split. \textbf{Sampled}: items drawn per run. \textbf{Load}: cognitive load level assigned in our design. CNN/DM pool size varies after length filtering.}
+\label{tab:datasets}
+\end{table}
+
+\end{document}

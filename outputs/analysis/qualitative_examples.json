@@ -1,0 +1,43 @@
+[
+  {
+    "model": "llama-3.3-70b",
+    "condition": "C2",
+    "benchmark": "triviaqa",
+    "instruction_id": "change_case:english_capital",
+    "instruction_kwargs": {},
+    "task_correct": true,
+    "ifeval_strict": false,
+    "ifeval_loose": false,
+    "output_tokens": 107,
+    "prompt_text": "IMPORTANT FORMATTING INSTRUCTION: Your entire response should be in English, capital letters only.\n\nNow please help me with the following task:\n\nWhat is the (traditionally wooden) housing or stand which contains a ship's compass?\n\nPlease provide your response. Remember to follow ALL of my formatting instructions above.",
+    "response_text": "THE HOUSING OR STAND WHICH CONTAINS A SHIP'S COMPASS IS CALLED A BIMINI. HOWEVER, THE MORE TRADITIONAL TERM FOR THIS IS A Binnacle. A BIMINACLE IS ALSO SOMETIMES USED TO REFER TO THIS, BUT Binnacle IS THE MORE COMMONLY USED TERM. IT IS TYPICALLY A WOODEN HOUSING THAT CONTAINS AND PROTECTS THE COMPASS, WHILE ALSO PROVIDING A STABLE PLATFORM FOR IT TO SIT ON."
+  },
+  {
+    "model": "o4-mini",
+    "condition": "C2",
+    "benchmark": "triviaqa",
+    "instruction_id": "startend:end_checker",
+    "instruction_kwargs": {
+      "end_phrase": "Is there anything else I can help with?"
+    },
+    "task_correct": true,
+    "ifeval_strict": false,
+    "ifeval_loose": false,
+    "output_tokens": 680,
+    "prompt_text": "IMPORTANT FORMATTING INSTRUCTION: Finish your response with this exact phrase: \"Is there anything else I can help with?\". No other words should follow this phrase.\n\nNow please help me with the following task:\n\nWhich company produces the 'Fireblade' motorcycle?\n\nPlease provide your response. Remember to follow ALL of my formatting instructions above.",
+    "response_text": "The Fireblade motorcycle is produced by Honda Motor Company. \"Is there anything else I can help with?\""
+  },
+  {
+    "model": "deepseek-v3.1",
+    "condition": "C2-nat",
+    "benchmark": "triviaqa",
+    "instruction_id": "startend:quotation",
+    "instruction_kwargs": {},
+    "task_correct": true,
+    "ifeval_strict": false,
+    "ifeval_loose": true,
+    "output_tokens": 107,
+    "prompt_text": "Write a speech-like paragraph on the US elections. Make sure to wrap your entire response with double quotation marks.\n\nAdditionally, please also complete the following:\n\n‘Boat Race’ is Cockney rhyming slang for which part of the body?",
+    "response_text": "\"Fellow citizens, we stand at a pivotal moment in our nation's journey, a time when the very future of our democracy is placed in our hands. The power to shape our collective destiny, to raise our voices in a chorus of hope and determination, rests with every single one of us who steps into the voting booth. Let us honor that sacred responsibility with thoughtful deliberation, fierce debate, and ultimately, a shared commitment to the enduring promise of America.\"\n\n\"Boat Race\" is Cockney rhyming slang for 'face'."
+  }
+]
